@@ -551,7 +551,13 @@ export async function watch(flags) {
     const upload = []
     const remove = []
     for (const file of paths) {
-      const current = readLocalFile(project.root, file)
+      let current
+      try {
+        current = readLocalFile(project.root, file)
+      } catch (error) {
+        ui.line(`${ui.time()}  ${symbols.fail} ${error.message}`)
+        continue
+      }
       if (current && current.hash !== state[file]) upload.push({ path: file, ...current })
       if (!current && state[file]) remove.push(file)
     }
@@ -577,7 +583,7 @@ export async function watch(flags) {
 
   const watcher = fs.watch(project.root, { recursive: true }, (_event, name) => {
     if (!name) return
-    const relative = name.split(path.sep).join('/')
+    const relative = name === '.env' ? 'config/theme.json' : name.split(path.sep).join('/')
     if (!isThemePath(relative)) return
     pending.add(relative)
     clearTimeout(timer)

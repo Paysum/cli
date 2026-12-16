@@ -98,3 +98,21 @@ test('binary assets round-trip in the server base64 form', () => {
   assert.equal(scanLocal(root).files['assets/fonts/a.woff2'].hash, sha256(stored))
   fs.rmSync(root, { recursive: true, force: true })
 })
+
+test('scan and watch merge only public .env values without editing the manifest', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'theme-env-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const file = 'config/theme.json'
+  const original = '{"slug":"test","env":{"PUBLIC_TITLE":"default"}}'
+  writeLocalFile(root, file, original)
+  const env = path.join(root, '.env')
+  fs.writeFileSync(env, 'VITE_URL=https://example.com\nSECRET=private\nPUBLIC_TITLE="with spaces"')
+  const { files } = scanLocal(root)
+  assert.deepEqual(Object.keys(files), [file])
+  assert.deepEqual(JSON.parse(files[file].content).env, { VITE_URL: 'https://example.com', PUBLIC_TITLE: 'with spaces' })
+  assert.deepEqual(readLocalFile(root, file), files[file])
+  fs.writeFileSync(env, 'x'.repeat(65537))
+  assert.throws(() => readLocalFile(root, file), /64 KB/)
+  fs.unlinkSync(env)
+  assert.equal(readLocalFile(root, file).content, original)
+})

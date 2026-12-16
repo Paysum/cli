@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
+import util from 'node:util'
 import path from 'node:path'
 
 export const PROJECT_FILE = 'paysum.json'
@@ -67,11 +68,34 @@ export function writeState(root, files) {
 
 const toPosix = (value) => value.split(path.sep).join('/')
 
+// Merge public overrides in memory. The original manifest and .env stay local.
+function withPublicEnvironment(absolute, content) {
+  const env = path.resolve(path.dirname(absolute), '..', '.env')
+  if (!fs.existsSync(env)) return content
+  const stat = fs.lstatSync(env)
+  if (!stat.isFile()) return content
+  if (stat.size > 64 * 1024) throw new Error('Theme .env exceeds 64 KB')
+  if (!util.parseEnv) throw new Error('Theme .env support requires Node.js 20.12 or later')
+  let manifest
+  try {
+    manifest = JSON.parse(content)
+  } catch {
+    return content
+  }
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return content
+  const entries = Object.entries(util.parseEnv(fs.readFileSync(env, 'utf8')))
+    .filter(([key]) => /^(?:PUBLIC|VITE)_[A-Za-z0-9_]+$/.test(key))
+  if (!entries.length) return content
+  manifest.env = { ...manifest.env, ...Object.fromEntries(entries) }
+  return JSON.stringify(manifest, null, 2) + '\n'
+}
+
 function readThemeFile(absolute, relative) {
   if (fs.statSync(absolute).size > MAX_FILE_BYTES) return 'oversized'
-  const content = BINARY.test(relative)
+  let content = BINARY.test(relative)
     ? BINARY_PREFIX + fs.readFileSync(absolute).toString('base64')
     : fs.readFileSync(absolute, 'utf8')
+  if (relative === 'config/theme.json') content = withPublicEnvironment(absolute, content)
   if (Buffer.byteLength(content) > MAX_FILE_BYTES) return 'oversized'
   return { content, hash: sha256(content) }
 }
@@ -104,8 +128,11 @@ export function readLocalFile(root, relative) {
   try {
     if (!fs.statSync(absolute).isFile()) return null
     const file = readThemeFile(absolute, relative)
+    if (file === 'oversized' && relative === 'config/theme.json')
+      throw new Error('Theme manifest exceeds 512 KB')
     return file === 'oversized' ? null : file
-  } catch {
+  } catch (error) {
+    if (relative === 'config/theme.json' && error.code !== 'ENOENT') throw error
     return null
   }
 }
