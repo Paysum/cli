@@ -4,6 +4,7 @@ import path from 'node:path'
 import { ApiError, createClient } from './api.js'
 import {
   DEFAULT_API,
+  apiOrigin,
   readCredentials,
   removeLogin,
   resolveAuth,
@@ -136,7 +137,7 @@ const remoteHashes = (files) => Object.fromEntries(files.map((file) => [file.pat
 
 export async function login(flags) {
   ui.heading('Paysum', 'sign in')
-  const api = flags.api || process.env.PAYSUM_API_URL || DEFAULT_API
+  const api = apiOrigin(flags.api || process.env.PAYSUM_API_URL)
   let key = flags.key || process.env.PAYSUM_API_KEY
   let store
   let permissions

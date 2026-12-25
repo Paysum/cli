@@ -20,7 +20,7 @@ test('select a saved store, scaffold and check a theme, and plan a push without 
   const server = http.createServer((request, response) => {
     hits.push([request.method, request.url, request.headers.authorization])
     response.setHeader('Content-Type', 'application/json')
-    if (request.url === '/api/store-api/store') {
+    if (request.url === '/v1/store') {
       response.end(JSON.stringify({
         id: 'store-b',
         name: 'Second store',
@@ -28,7 +28,7 @@ test('select a saved store, scaffold and check a theme, and plan a push without 
         url: 'https://second.mypaysum.io',
         api_key: { permissions: ['store:read'] },
       }))
-    } else if (request.url === '/api/store-api/theme/files?content=false') {
+    } else if (request.url === '/v1/theme/files?content=false') {
       response.end(JSON.stringify({
         source: 'template_files',
         files: remotePaths.map((path) => ({ path, sha256: 'synced' })),
@@ -84,4 +84,13 @@ test('select a saved store, scaffold and check a theme, and plan a push without 
   assert.match((await cli(['login', '--key', 'sk_second', '--api', api])).stdout, /Signed in to Second store/)
   assert.ok(hits.length)
   assert.ok(hits.every(([method, , authorization]) => method === 'GET' && authorization === 'Bearer sk_second'))
+})
+
+test('existing logins and versioned API origins resolve without losing custom hosts', async () => {
+  const { apiOrigin, DEFAULT_API } = await import('../src/config.js')
+  assert.equal(DEFAULT_API, 'https://api.paysum.io')
+  for (const url of ['https://paysum.io', DEFAULT_API + '/v1/', DEFAULT_API + '/api/v1']) {
+    assert.equal(apiOrigin(url), DEFAULT_API)
+  }
+  assert.equal(apiOrigin('http://localhost:3000/'), 'http://localhost:3000')
 })

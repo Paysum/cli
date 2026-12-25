@@ -2,7 +2,14 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-export const DEFAULT_API = 'https://paysum.io'
+export const DEFAULT_API = 'https://api.paysum.io'
+
+// Older logins and project files saved the former default. Resolve those
+// without rewriting stored credentials or changing custom development hosts.
+export function apiOrigin(value = DEFAULT_API) {
+  const origin = value.replace(/\/+$/, '').replace(/\/(?:api\/)?v1$/, '')
+  return origin === 'https://paysum.io' ? DEFAULT_API : origin
+}
 
 export function configDir() {
   if (process.env.PAYSUM_CONFIG_DIR) return process.env.PAYSUM_CONFIG_DIR
@@ -50,10 +57,10 @@ export function resolveAuth({ key, api, storeId, savedOnly = false } = {}) {
   const envKey = process.env.PAYSUM_API_KEY
   const envApi = process.env.PAYSUM_API_URL
   if (!savedOnly && (key || envKey))
-    return { key: key || envKey, api: api || envApi || DEFAULT_API, storeId }
+    return { key: key || envKey, api: apiOrigin(api || envApi), storeId }
   const credentials = readCredentials()
   const id = storeId || credentials.current
   const saved = id && Object.hasOwn(credentials.stores, id) ? credentials.stores[id] : null
   if (!saved) return null
-  return { key: saved.key, api: api || envApi || saved.api || DEFAULT_API, storeId: id, saved }
+  return { key: saved.key, api: apiOrigin(api || envApi || saved.api), storeId: id, saved }
 }

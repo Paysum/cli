@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module'
+import { apiOrigin } from './config.js'
 
 const { version: VERSION } = createRequire(import.meta.url)('../package.json')
 
@@ -11,7 +12,7 @@ export class ApiError extends Error {
 }
 
 export function createClient({ key, api }) {
-  const base = `${api.replace(/\/$/, '')}/api/store-api`
+  const base = `${apiOrigin(api)}/v1`
 
   async function request(method, path, body) {
     let response
