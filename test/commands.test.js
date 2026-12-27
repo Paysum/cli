@@ -16,8 +16,11 @@ test('select a saved store, scaffold and check a theme, and plan a push without 
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'paysum-cli-test-'))
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }))
   const hits = []
+  let published
+  let attempted
+  const revision = 'a'.repeat(32)
   const remotePaths = ['assets/oversized.css', 'assets/deleted.css']
-  const server = http.createServer((request, response) => {
+  const server = http.createServer(async (request, response) => {
     hits.push([request.method, request.url, request.headers.authorization])
     response.setHeader('Content-Type', 'application/json')
     if (request.url === '/v1/store') {
@@ -30,9 +33,23 @@ test('select a saved store, scaffold and check a theme, and plan a push without 
       }))
     } else if (request.url === '/v1/theme/files?content=false') {
       response.end(JSON.stringify({
-        source: 'template_files',
+        source: 'template_files', revision,
         files: remotePaths.map((path) => ({ path, sha256: 'synced' })),
       }))
+    } else if (request.url === '/v1/theme/files' && request.method === 'GET') {
+      response.end(JSON.stringify({
+        files: remotePaths.map((path, i) => ({ path, sha256: i ? 'edited' : 'synced', content: 'remote' })),
+      }))
+    } else if (request.url === '/v1/theme/files' && request.method === 'PUT') {
+      let body = ''
+      for await (const chunk of request) body += chunk
+      attempted = JSON.parse(body)
+      response.writeHead(409).end(JSON.stringify({ error: 'conflict', message: 'Draft changed' }))
+    } else if (request.url === '/v1/theme/publish-snapshot' && request.method === 'POST') {
+      let body = ''
+      for await (const chunk of request) body += chunk
+      published = JSON.parse(body)
+      response.end(JSON.stringify({ version: 3, build_ms: 0 }))
     } else {
       response.writeHead(404).end('{}')
     }
@@ -75,6 +92,10 @@ test('select a saved store, scaffold and check a theme, and plan a push without 
   const statePath = path.join(root, '.paysum/state.json')
   fs.writeFileSync(statePath, state)
   await assert.rejects(cli(['check'], root), /oversized\.css exceeds the upload limit/)
+  const status = (await cli(['status'], root)).stdout
+  assert.match(status, /−\s+assets\/deleted\.css/)
+  assert.match(status, /oversized\.css is over 512 KB/)
+  assert.doesNotMatch(status, /−\s+assets\/oversized\.css/)
   const { stdout } = await cli(['push', '--dry-run'], root)
   assert.match(stdout, /Upload\s+config\/theme\.json/)
   assert.match(stdout, /Delete\s+assets\/deleted\.css/)
@@ -84,6 +105,39 @@ test('select a saved store, scaffold and check a theme, and plan a push without 
   assert.match((await cli(['login', '--key', 'sk_second', '--api', api])).stdout, /Signed in to Second store/)
   assert.ok(hits.length)
   assert.ok(hits.every(([method, , authorization]) => method === 'GET' && authorization === 'Bearer sk_second'))
+
+  await assert.rejects(cli(['push'], root), /Draft changed/)
+  assert.equal(attempted.revision, revision)
+  assert.deepEqual(attempted.deleted, ['assets/deleted.css'])
+  assert.equal(fs.readFileSync(statePath, 'utf8'), state)
+  await assert.rejects(cli(['push', '--snapshot'], root), /only available on paysum publish/)
+  await assert.rejects(cli(['apply', '--snapshot', '--force'], root), /cannot be combined/)
+  await assert.rejects(cli(['deploy', '--snapshot', '--no-push'], root), /cannot be combined/)
+  await assert.rejects(cli(['publish', '--snapshot', '--yes'], root), /oversized\.css exceeds the upload limit/)
+  fs.rmSync(path.join(root, remotePaths[0]))
+  fs.writeFileSync(path.join(root, 'README.md'), 'Theme documentation')
+  hits.length = 0
+  assert.match((await cli(['publish', '--snapshot', '--yes'], root)).stdout, /Version 3 is live/)
+  assert.deepEqual(hits.map(([method, url]) => [method, url]), [
+    ['GET', '/v1/store'],
+    ['POST', '/v1/theme/publish-snapshot'],
+  ])
+  assert.ok(published.files.some(({ path }) => path === 'layout/theme.liquid'))
+  assert.ok(!published.files.some(({ path }) => path === 'README.md'))
+  const sha = 'a'.repeat(40)
+  await cli(['publish', '--snapshot', '--yes'], root, {
+    GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: 'example/shop-theme', GITHUB_SHA: sha,
+  })
+  assert.deepEqual(published.deployment, { repository: 'example/shop-theme', commit: sha })
+  assert.equal(fs.readFileSync(statePath, 'utf8'), state)
+  const oversized = path.join(root, remotePaths[0])
+  fs.writeFileSync(oversized, Buffer.alloc(512 * 1024 + 1))
+  assert.match((await cli(['pull'], root)).stdout, /Kept your local edits to 2 files/)
+  assert.equal(fs.statSync(oversized).size, 512 * 1024 + 1)
+  assert.equal(fs.existsSync(path.join(root, remotePaths[1])), false)
+  assert.deepEqual(JSON.parse(fs.readFileSync(statePath)).files, JSON.parse(state).files)
+  await cli(['pull', '--force'], root)
+  for (const file of remotePaths) assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), 'remote')
 })
 
 test('existing logins and versioned API origins resolve without losing custom hosts', async () => {

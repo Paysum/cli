@@ -50,9 +50,10 @@ export function createClient({ key, api }) {
   return {
     store: () => request('GET', '/store'),
     files: (content = true) => request('GET', `/theme/files${content ? '' : '?content=false'}`),
-    writeFiles: (files, deleted = []) => request('PUT', '/theme/files', { files, deleted }),
+    writeFiles: (files, deleted = [], revision) => request('PUT', '/theme/files', { files, deleted, revision }),
     preview: () => request('POST', '/theme/preview'),
     publish: () => request('POST', '/theme/publish'),
+    publishSnapshot: (files, deployment) => request('POST', '/theme/publish-snapshot', { files, deployment }),
     portTheme: (archive, includeArchive = false) =>
       request('POST', '/theme/port', { archive_base64: archive, include_archive: includeArchive }),
     versions: () => request('GET', '/theme/versions'),

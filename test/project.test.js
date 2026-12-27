@@ -22,6 +22,8 @@ test('theme paths follow the server rules', () => {
   assert.equal(isThemePath('paysum.json'), false)
   assert.equal(isThemePath('src/data/store.json'), false)
   assert.equal(isThemePath('node_modules/react/index.js'), false)
+  assert.equal(isThemePath('src/dist/bundle.js'), false)
+  assert.equal(isThemePath('assets//theme.css'), false)
   assert.equal(isThemePath('src/.secret.ts'), false)
   assert.equal(isThemePath('sections/hero.liquid'), true)
   assert.equal(isThemePath('assets/fonts/Geist.woff2'), true)
@@ -46,6 +48,30 @@ test('push refuses to overwrite a file someone changed on the server', () => {
   const remote = { 'a.tsx': sha256('theirs') }
   assert.deepEqual(planPush(files, state, remote).conflicts, ['a.tsx'])
   assert.deepEqual(planPush(files, state, { 'a.tsx': sha256('mine') }).upload, ['a.tsx'])
+})
+
+test('a deletion racing an edit conflicts in either direction, unlike an initial sync', () => {
+  const file = 'assets/theme.css'
+  const mine = local({ [file]: 'mine' })
+  const state = { [file]: sha256('base') }
+  const remote = { [file]: sha256('theirs') }
+  assert.deepEqual(planPush(mine, state, {}), { upload: [], remove: [], conflicts: [file] })
+  assert.deepEqual(planPush(mine, {}, {}).upload, [file])
+  assert.deepEqual(planPush(mine, state, null).upload, [file])
+  assert.deepEqual(planPull({}, state, remote), { write: [], remove: [], conflicts: [file] })
+  assert.deepEqual(planPull({}, {}, remote).write, [file])
+  assert.deepEqual(planPull({}, state, remote, { force: true }).write, [file])
+})
+
+test('an oversized path is protected when the server keeps or deletes it', () => {
+  const file = 'assets/theme.css'
+  const state = { [file]: sha256('base') }
+  const oversized = [file]
+  assert.deepEqual(planPush({}, state, null, { oversized }).remove, [])
+  assert.deepEqual(planPull({}, state, state, { oversized }).conflicts, [file])
+  assert.deepEqual(planPull({}, state, {}, { oversized }).conflicts, [file])
+  assert.deepEqual(planPull({}, state, state, { oversized, force: true }).write, [file])
+  assert.deepEqual(planPull({}, state, {}, { oversized, force: true }).remove, [file])
 })
 
 test('pull keeps local edits unless forced', () => {

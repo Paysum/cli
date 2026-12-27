@@ -7,7 +7,7 @@ Develop Paysum storefront themes locally. Pull a theme, preview your changes, an
 Requires Node.js 20 or later.
 
 ```sh
-npm install --global --ignore-scripts https://github.com/Paysum/cli/archive/refs/tags/v1.1.1.tar.gz
+npm install --global --ignore-scripts https://github.com/Paysum/cli/archive/refs/tags/v1.2.0.tar.gz
 paysum --help
 ```
 
@@ -24,7 +24,7 @@ cd my-theme
 paysum watch --open
 ```
 
-`paysum watch` uploads drafts. Use `paysum publish` when you want to make the changes live.
+`paysum watch` uploads drafts. Use `paysum publish` to publish saved drafts, including dashboard edits. Use `paysum publish --snapshot` to publish only the local Liquid theme and leave drafts untouched.
 
 Use `paysum login --api-key` to enter an existing key instead, or use `PAYSUM_API_KEY` for scripts. Browser credentials expire after 30 days. `paysum logout` removes the local credential. To revoke browser access before it expires, remove its `Paysum CLI` key in the dashboard's **API keys** page.
 

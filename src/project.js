@@ -19,12 +19,12 @@ const GENERATED = new Set(['src/data/store.json'])
 
 export const sha256 = (content) => createHash('sha256').update(content).digest('hex')
 
+export const remoteHashes = (files) => Object.fromEntries(files.map((file) => [file.path, file.sha256]))
+
 export function isThemePath(relative) {
   if (!relative || relative.length > 200 || !SAFE_PATH.test(relative)) return false
   const parts = relative.split('/')
-  if (parts.some((part) => !part || part === '.' || part === '..' || part.startsWith('.')))
-    return false
-  if (IGNORED_DIRS.has(parts[0]) || parts.some((part) => IGNORED_DIRS.has(part))) return false
+  if (parts.some((part) => !part || part.startsWith('.') || IGNORED_DIRS.has(part))) return false
   if (parts.length === 1 && IGNORED_FILES.has(parts[0])) return false
   if (GENERATED.has(relative)) return false
   return ALLOWED.test(relative)
@@ -90,8 +90,8 @@ function withPublicEnvironment(absolute, content) {
   return JSON.stringify(manifest, null, 2) + '\n'
 }
 
-function readThemeFile(absolute, relative) {
-  if (fs.statSync(absolute).size > MAX_FILE_BYTES) return 'oversized'
+function readThemeFile(absolute, relative, stat = fs.statSync(absolute)) {
+  if (stat.size > MAX_FILE_BYTES) return 'oversized'
   let content = BINARY.test(relative)
     ? BINARY_PREFIX + fs.readFileSync(absolute).toString('base64')
     : fs.readFileSync(absolute, 'utf8')
@@ -100,7 +100,7 @@ function readThemeFile(absolute, relative) {
   return { content, hash: sha256(content) }
 }
 
-export function scanLocal(root) {
+export function scanLocal(root, tracked = []) {
   const files = {}
   const oversized = []
   const walk = (dir) => {
@@ -120,21 +120,23 @@ export function scanLocal(root) {
     }
   }
   walk(root)
+  // A directory, link or file created during the scan must never count as a deletion.
+  for (const file of tracked) {
+    if (files[file] || oversized.includes(file)) continue
+    if (fs.lstatSync(path.join(root, file), { throwIfNoEntry: false }))
+      throw new Error(`${file} could not be scanned. Check the path and try again.`)
+  }
   return { files, oversized }
 }
 
 export function readLocalFile(root, relative) {
   const absolute = path.join(root, relative)
-  try {
-    if (!fs.statSync(absolute).isFile()) return null
-    const file = readThemeFile(absolute, relative)
-    if (file === 'oversized' && relative === 'config/theme.json')
-      throw new Error('Theme manifest exceeds 512 KB')
-    return file === 'oversized' ? null : file
-  } catch (error) {
-    if (relative === 'config/theme.json' && error.code !== 'ENOENT') throw error
-    return null
-  }
+  const stat = fs.lstatSync(absolute, { throwIfNoEntry: false })
+  if (!stat) return null
+  if (!stat.isFile()) throw new Error(`${relative} is not a regular file`)
+  const file = readThemeFile(absolute, relative, stat)
+  if (file === 'oversized') throw new Error(`${relative} exceeds 512 KB and was skipped`)
+  return file
 }
 
 export function writeLocalFile(root, relative, content) {
@@ -157,38 +159,38 @@ export function removeLocalFile(root, relative) {
   }
 }
 
-export function planPush(local, state, remote = null) {
+export function planPush(local, state, remote = null, { oversized = [] } = {}) {
   const upload = []
   const remove = []
   const conflicts = []
   for (const [file, { hash }] of Object.entries(local)) {
     if (state[file] === hash) continue
-    if (remote && remote[file] && remote[file] !== state[file] && remote[file] !== hash)
+    if (remote && remote[file] !== state[file] && remote[file] !== hash)
       conflicts.push(file)
     else upload.push(file)
   }
   for (const file of Object.keys(state)) {
-    if (local[file]) continue
+    if (local[file] || oversized.includes(file)) continue
     if (remote && remote[file] && remote[file] !== state[file]) conflicts.push(file)
     else if (!remote || remote[file]) remove.push(file)
   }
   return { upload: upload.sort(), remove: remove.sort(), conflicts: conflicts.sort() }
 }
 
-export function planPull(local, state, remote, { force = false } = {}) {
+export function planPull(local, state, remote, { force = false, oversized = [] } = {}) {
   const write = []
   const remove = []
   const conflicts = []
   for (const [file, hash] of Object.entries(remote)) {
     const mine = local[file]?.hash
     if (mine === hash) continue
-    const editedLocally = mine !== undefined && mine !== state[file]
+    const editedLocally = mine !== state[file] || oversized.includes(file)
     if (editedLocally && !force) conflicts.push(file)
     else write.push(file)
   }
   for (const file of Object.keys(state)) {
-    if (remote[file] || !local[file]) continue
-    const editedLocally = local[file].hash !== state[file]
+    if (remote[file] || (!local[file] && !oversized.includes(file))) continue
+    const editedLocally = local[file]?.hash !== state[file]
     if (editedLocally && !force) conflicts.push(file)
     else remove.push(file)
   }

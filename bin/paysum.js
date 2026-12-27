@@ -60,6 +60,7 @@ const OPTIONS = {
   yes: { type: 'boolean', short: 'y' },
   open: { type: 'boolean', short: 'o' },
   'no-push': { type: 'boolean' },
+  snapshot: { type: 'boolean' },
   out: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean', short: 'v' },
@@ -95,6 +96,7 @@ function help() {
   helpRow('-f, --force', 'Overwrite conflicts or init into a non-empty folder')
   helpRow('-y, --yes', 'Publish without asking')
   helpRow('--no-push', 'Publish the drafts already on the server')
+  helpRow('--snapshot', 'Publish the local Liquid theme without syncing drafts')
   helpRow('-h, --help', 'Show this help')
   helpRow('-v, --version', 'Show the CLI version')
   line()
@@ -135,7 +137,7 @@ async function main() {
   }
   for (const [option, expected] of [
     ['dry-run', 'push'], ['remote', 'files'], ['name', 'create'], ['api-key', 'login'],
-    ['check', 'update'],
+    ['check', 'update'], ['snapshot', 'publish'],
   ]) {
     if (flags[option] !== undefined && canonical !== expected) {
       fail(`--${option} is only available on paysum ${expected}.`)

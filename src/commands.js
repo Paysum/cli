@@ -17,8 +17,8 @@ import {
   isThemePath,
   planPull,
   planPush,
-  readLocalFile,
   readState,
+  remoteHashes,
   removeLocalFile,
   scanLocal,
   sha256,
@@ -29,6 +29,7 @@ import {
 import { starterFiles, themeProblems } from './starter.js'
 import * as ui from './ui.js'
 import { installUpdate, latestVersion, releaseArchive } from './update.js'
+import { watchDrafts } from './watch.js'
 
 const { c, symbols } = ui
 
@@ -119,7 +120,7 @@ function requireProject() {
   const project = findProject()
   if (!project)
     throw new CliError(
-      'This folder is not an Paysum theme.',
+      'This folder is not a Paysum theme.',
       'Run `paysum init` to download your theme, then work inside that folder.',
     )
   return project
@@ -132,8 +133,6 @@ function assertSameStore(project, store) {
       'Sign in to the right store with `paysum login`, or pass --key.',
     )
 }
-
-const remoteHashes = (files) => Object.fromEntries(files.map((file) => [file.path, file.sha256]))
 
 export async function login(flags) {
   ui.heading('Paysum', 'sign in')
@@ -286,16 +285,24 @@ function projectDestination(target) {
   return root
 }
 
-export async function init(flags, [target]) {
-  const { client, api } = session(flags)
-  const spin = ui.spinner('Downloading theme')
-  let store
-  let theme
+const projectConfig = (store, api) => ({
+  store: store.id,
+  name: store.name,
+  ...(api === DEFAULT_API ? {} : { api }),
+})
+
+async function fetchTheme(client, label) {
+  const spin = ui.spinner(label)
   try {
-    ;[store, theme] = await Promise.all([client.store(), client.files(true)])
+    return await Promise.all([client.store(), client.files(true)])
   } finally {
     spin.stop()
   }
+}
+
+export async function init(flags, [target]) {
+  const { client, api } = session(flags)
+  const [store, theme] = await fetchTheme(client, 'Downloading theme')
   const root = projectDestination(target || store.slug || 'paysum-theme')
   if (fs.existsSync(root) && fs.readdirSync(root).length && !flags.force)
     throw new CliError(
@@ -309,11 +316,7 @@ export async function init(flags, [target]) {
     writeLocalFile(root, file.path, file.content)
     state[file.path] = sha256(file.content)
   }
-  writeProject(root, {
-    store: store.id,
-    name: store.name,
-    ...(api === DEFAULT_API ? {} : { api }),
-  })
+  writeProject(root, projectConfig(store, api))
   writeState(root, state)
   const gitignore = path.join(root, '.gitignore')
   if (!fs.existsSync(gitignore)) fs.writeFileSync(gitignore, 'node_modules/\n.paysum/\n')
@@ -348,11 +351,7 @@ export async function create(flags, args) {
   for (const [relative, content] of Object.entries(starterFiles(name, slug))) {
     writeLocalFile(root, relative, content)
   }
-  writeProject(root, {
-    store: store.id,
-    name: store.name,
-    ...(api === DEFAULT_API ? {} : { api }),
-  })
+  writeProject(root, projectConfig(store, api))
   fs.writeFileSync(path.join(root, '.gitignore'), '.paysum/\nnode_modules/\n')
   ui.success(`Created ${name} in ${path.relative(process.cwd(), root)}. No drafts changed.`)
   ui.hint('Run `paysum check` in the new folder, then `paysum push --dry-run` to see conflicts.')
@@ -387,21 +386,14 @@ export function check() {
 export async function pull(flags) {
   const project = requireProject()
   const { client } = session(flags, project)
-  const spin = ui.spinner('Fetching theme')
-  let store
-  let theme
-  try {
-    ;[store, theme] = await Promise.all([client.store(), client.files(true)])
-  } finally {
-    spin.stop()
-  }
+  const [store, theme] = await fetchTheme(client, 'Fetching theme')
   assertSameStore(project, store)
   const remoteFiles = theme.files.filter((file) => isThemePath(file.path))
   const remote = remoteHashes(remoteFiles)
   const contents = Object.fromEntries(remoteFiles.map((file) => [file.path, file.content]))
-  const { files: local } = scanLocal(project.root)
   const state = readState(project.root)
-  const plan = planPull(local, state, remote, { force: flags.force })
+  const { files: local, oversized } = scanLocal(project.root, Object.keys({ ...state, ...remote }))
+  const plan = planPull(local, state, remote, { force: flags.force, oversized })
 
   ui.line()
   for (const file of plan.write) {
@@ -434,10 +426,11 @@ export async function pull(flags) {
 
 export async function status() {
   const project = requireProject()
-  const { files: local, oversized } = scanLocal(project.root)
-  const plan = planPush(local, readState(project.root))
+  const state = readState(project.root)
+  const { files: local, oversized } = scanLocal(project.root, Object.keys(state))
+  const plan = planPush(local, state, null, { oversized })
   ui.heading(project.config.name || 'Theme', project.root)
-  if (!plan.upload.length && !plan.remove.length) ui.success('No local changes')
+  if (!plan.upload.length && !plan.remove.length && !oversized.length) ui.success('No local changes')
   for (const file of plan.upload) ui.line(`${symbols.up} ${file}`)
   for (const file of plan.remove) ui.line(`${symbols.remove} ${file}`)
   for (const file of oversized) ui.warn(`${file} is over 512 KB and will not be uploaded`)
@@ -445,13 +438,13 @@ export async function status() {
 }
 
 async function pushChanges(project, client, flags, { quiet = false } = {}) {
-  const { files: local, oversized } = scanLocal(project.root)
-  const state = readState(project.root)
-  for (const file of oversized) if (state[file]) local[file] = { hash: state[file] }
   const theme = await client.files(false)
   const remote = remoteHashes(theme.files)
-  const plan = planPush(local, state, flags.force ? null : remote)
-  for (const file of Object.keys(state)) if (!local[file] && !remote[file]) delete state[file]
+  const state = readState(project.root)
+  const { files: local, oversized } = scanLocal(project.root, Object.keys(state))
+  const plan = planPush(local, state, flags.force ? null : remote, { oversized })
+  for (const file of Object.keys(state))
+    if (!local[file] && !remote[file] && !oversized.includes(file)) delete state[file]
   if (plan.conflicts.length) {
     ui.warn(`${plural(plan.conflicts.length, 'file')} changed on the server since your last sync:`)
     for (const file of plan.conflicts) ui.line(`  ${c.yellow(file)}`)
@@ -470,12 +463,13 @@ async function pushChanges(project, client, flags, { quiet = false } = {}) {
   if (!plan.upload.length && !plan.remove.length) {
     writeState(project.root, state)
     if (!quiet) ui.success('Nothing to push')
-    return { uploaded: 0, removed: 0 }
+    return
   }
   const started = Date.now()
   await client.writeFiles(
     plan.upload.map((file) => ({ path: file, content: local[file].content })),
     plan.remove,
+    theme.revision,
   )
   for (const file of plan.upload) {
     state[file] = local[file].hash
@@ -490,7 +484,6 @@ async function pushChanges(project, client, flags, { quiet = false } = {}) {
   ui.success(
     `Pushed ${plural(plan.upload.length, 'file')}${plan.remove.length ? `, deleted ${plan.remove.length}` : ''} ${c.gray(`${Date.now() - started}ms`)}`,
   )
-  return { uploaded: plan.upload.length, removed: plan.remove.length }
 }
 
 export async function push(flags) {
@@ -541,70 +534,18 @@ export async function watch(flags) {
   ui.line()
   if (flags.open) openUrl(link.url)
 
-  const pending = new Set()
-  let timer = null
-  let running = Promise.resolve()
-
-  const flush = async () => {
-    const paths = [...pending]
-    pending.clear()
-    const state = readState(project.root)
-    const upload = []
-    const remove = []
-    for (const file of paths) {
-      let current
-      try {
-        current = readLocalFile(project.root, file)
-      } catch (error) {
-        ui.line(`${ui.time()}  ${symbols.fail} ${error.message}`)
-        continue
-      }
-      if (current && current.hash !== state[file]) upload.push({ path: file, ...current })
-      if (!current && state[file]) remove.push(file)
-    }
-    if (!upload.length && !remove.length) return
-    const started = Date.now()
-    try {
-      await client.writeFiles(
-        upload.map((file) => ({ path: file.path, content: file.content })),
-        remove,
-      )
-      for (const file of upload) state[file.path] = file.hash
-      for (const file of remove) delete state[file]
-      writeState(project.root, state)
-      const took = c.gray(`${Date.now() - started}ms`)
-      for (const file of upload) ui.line(`${ui.time()}  ${symbols.up} ${file.path}  ${took}`)
-      for (const file of remove) ui.line(`${ui.time()}  ${symbols.remove} ${file}  ${took}`)
-    } catch (error) {
-      const reason = explain(error)
-      ui.line(`${ui.time()}  ${symbols.fail} ${reason.message}`)
-      for (const file of [...upload.map((entry) => entry.path), ...remove]) pending.add(file)
-    }
+  const stop = watchDrafts(project.root, client, flags)
+  await new Promise((resolve) => process.once('SIGINT', resolve))
+  const unsynced = await stop()
+  ui.line()
+  if (unsynced.length) {
+    ui.warn(`Stopped watching with unsynced changes to ${plural(unsynced.length, 'file')}`)
+    for (const file of unsynced) ui.line(`  ${c.yellow(file)}`)
+    ui.hint('Review the files and run `paysum push` to try again.')
+  } else {
+    ui.hint('Stopped watching. Run `paysum publish` when you are ready to go live.')
   }
-
-  const watcher = fs.watch(project.root, { recursive: true }, (_event, name) => {
-    if (!name) return
-    const relative = name === '.env' ? 'config/theme.json' : name.split(path.sep).join('/')
-    if (!isThemePath(relative)) return
-    pending.add(relative)
-    clearTimeout(timer)
-    timer = setTimeout(() => {
-      running = running.then(flush)
-    }, 150)
-  })
-
-  await new Promise((resolve) => {
-    process.once('SIGINT', () => {
-      watcher.close()
-      clearTimeout(timer)
-      running.then(() => {
-        ui.line()
-        ui.hint('Stopped watching. Run `paysum publish` when you are ready to go live.')
-        ui.line()
-        resolve()
-      })
-    })
-  })
+  ui.line()
 }
 
 export async function publish(flags) {
@@ -612,19 +553,38 @@ export async function publish(flags) {
   const { client } = session(flags, project)
   const store = await client.store()
   assertSameStore(project, store)
+  let snapshot
+  if (flags.snapshot) {
+    if (flags['no-push'] || flags.force)
+      throw new CliError('--snapshot cannot be combined with --no-push or --force.')
+    const { files, oversized } = scanLocal(project.root)
+    const isLiquidPath = (file) => /^(layout|templates|sections|snippets|assets|config)\//.test(file)
+    const themeFiles = Object.fromEntries(Object.entries(files).filter(([file]) => isLiquidPath(file)))
+    const problems = [
+      ...oversized.filter(isLiquidPath).map((file) => `${file} exceeds the upload limit`),
+      ...themeProblems(themeFiles),
+    ]
+    if (problems.length) throw new CliError(problems.join('\n'))
+    snapshot = Object.entries(themeFiles).map(([path, file]) => ({ path, content: file.content }))
+  }
   ui.line()
-  if (!flags['no-push']) await pushChanges(project, client, flags, { quiet: true })
+  if (!snapshot && !flags['no-push']) await pushChanges(project, client, flags, { quiet: true })
   if (!flags.yes) {
     if (!ui.isInteractive())
       throw new CliError('Publishing needs confirmation.', 'Pass --yes to publish without a prompt.')
-    if (!(await ui.confirm(`Publish the drafts to ${c.bold(store.name)}?`))) {
+    const source = snapshot ? 'this local theme' : 'the drafts'
+    if (!(await ui.confirm(`Publish ${source} to ${c.bold(store.name)}?`))) {
       ui.line('Nothing published.')
       ui.line()
       return
     }
   }
   const spin = ui.spinner('Building theme')
-  const result = await client.publish().finally(() => spin.stop())
+  const { GITHUB_ACTIONS, GITHUB_REPOSITORY, GITHUB_SHA } = process.env
+  const deployment = GITHUB_ACTIONS === 'true' && GITHUB_REPOSITORY && GITHUB_SHA
+    ? { repository: GITHUB_REPOSITORY, commit: GITHUB_SHA }
+    : undefined
+  const result = await (snapshot ? client.publishSnapshot(snapshot, deployment) : client.publish()).finally(() => spin.stop())
   ui.success(`Version ${c.bold(String(result.version))} is live ${c.gray(`built in ${result.build_ms}ms`)}`)
   ui.line()
   ui.rows([['Storefront', c.cyan(store.url)]])
