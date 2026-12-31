@@ -7,7 +7,7 @@ Develop Paysum storefront themes locally. Pull a theme, preview your changes, an
 Requires Node.js 20 or later.
 
 ```sh
-npm install --global --ignore-scripts https://github.com/Paysum/cli/archive/refs/tags/v1.2.0.tar.gz
+npm install --global --ignore-scripts https://github.com/Paysum/cli/archive/refs/tags/v1.2.1.tar.gz
 paysum --help
 ```
 
