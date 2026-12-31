@@ -87,10 +87,12 @@ export function starterFiles(name, slug) {
 {% else %}{{ page.html }}{% endif %}
 {% endif %}
 `,
-    'assets/starter.css': `header, main { max-width: 60rem; margin: auto; padding: 1rem; }
+    'assets/starter.css': `header, main { max-width: 60rem; margin: auto; padding: 1rem; overflow-wrap: anywhere; }
 main a { text-decoration: underline; }
-article button { margin: .25rem; padding: .5rem 1rem; }
-article button[aria-pressed="true"] { outline: 2px solid currentColor; }
+main img, main video { max-width: 100%; height: auto; }
+article button { max-width: calc(100% - .5rem); min-height: 2.75rem; margin: .25rem; padding: .5rem 1rem; font: inherit; overflow-wrap: anywhere; }
+article button[aria-pressed="true"] { text-decoration: underline; outline: 2px solid currentColor; }
+header a:focus-visible, main :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 `,
   }
 }
