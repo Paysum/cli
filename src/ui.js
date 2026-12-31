@@ -55,9 +55,23 @@ export function rows(entries) {
 }
 
 export function table(data) {
+  if (!data.length) return
   const widths = data[0].map((_, column) =>
     Math.max(...data.map((row) => strip(row[column]).length)),
   )
+  // Keep piped output stable. On narrow terminals, keep the label with each value.
+  const tableWidth = widths.reduce((total, width) => total + width + 3, 2) - 3
+  if (interactive && data.length > 1 && process.stdout.columns > 0 && tableWidth > process.stdout.columns) {
+    const [headings, ...entries] = data
+    entries.forEach((row, index) => {
+      if (index) line()
+      row.forEach((value, column) => {
+        const label = headings[column]
+        if (label || (value != null && value !== '')) line(label ? `${c.gray(label)}  ${value}` : String(value))
+      })
+    })
+    return
+  }
   data.forEach((row, index) => {
     const text = row.map((cell, column) => pad(String(cell), widths[column] + 3)).join('')
     line(index === 0 ? c.gray(text.trimEnd()) : text.trimEnd())
@@ -69,7 +83,7 @@ export const time = () => c.gray(new Date().toTimeString().slice(0, 8))
 const FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
 
 export function spinner(text) {
-  if (!interactive) {
+  if (!interactive || process.env.TERM === 'dumb') {
     line(`${c.gray('…')} ${text}`)
     return { update() {}, stop() {} }
   }
